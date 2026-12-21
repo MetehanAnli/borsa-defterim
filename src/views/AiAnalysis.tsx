@@ -4,6 +4,7 @@ import { useData } from '../context/DataContext';
 import { Sparkles, Upload, Copy, Check, RefreshCw, Trash2, KeyRound, Lock, ExternalLink, AlertCircle, Send, CheckCircle2, LineChart } from 'lucide-react';
 import { generateFinancialAnalysis, extractScore, GEMINI_MODEL } from '../utils/geminiAnalysis';
 import { db, storage } from '../utils/firebase';
+import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
 import { collection, addDoc, getDocs, getDoc, setDoc, query, where, deleteDoc, doc } from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
 
@@ -132,16 +133,15 @@ export const AiAnalysis: React.FC = () => {
     // Önceki gönderi linki varsa metnin sonuna ekle -> X onu alıntı olarak gösterir.
     const shareText = xPrevUrl ? `${result}\n\n${xPrevUrl}` : result;
     const encoded = encodeURIComponent(shareText);
-    // BOSSA (~9662) sorunsuz açıldığından, o boyuta kadar X otomatik doldurur;
-    // daha uzun metinler URL sınırını aşıp hata verdiği için panoya kopyalanır.
-    if (encoded.length <= 9700) {
+    // X'in intent sayfası uzun metinde "This page is down" verip çöküyor (Ara 2026).
+    // Metni her durumda panoya kopyala ki X boş/hatalı açılsa da Ctrl+V ile yapıştırılabilsin.
+    try { await navigator.clipboard.writeText(shareText); } catch {}
+    setXShared(true);
+    setTimeout(() => setXShared(false), 15000);
+    if (encoded.length <= X_INTENT_MAX_ENCODED) {
       window.open('https://x.com/intent/post?text=' + encoded, '_blank', 'noopener,noreferrer');
       return;
     }
-    // Uzun metin URL sınırını aşar ("URI Too Long"): panoya kopyala + boş composer aç.
-    try { await navigator.clipboard.writeText(shareText); } catch {}
-    setXShared(true);
-    setTimeout(() => setXShared(false), 8000);
     window.open('https://x.com/compose/post', '_blank', 'noopener,noreferrer');
   };
 

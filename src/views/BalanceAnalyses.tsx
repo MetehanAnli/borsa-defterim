@@ -4,6 +4,7 @@ import { Modal } from '../components/Modal';
 import { Search, Plus, Trash2, Image as ImageIcon, X, Loader2, Share2, Check, ArrowUpDown, ArrowLeft } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { db, storage } from '../utils/firebase';
+import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
 import { collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, getDoc, getDocs, where } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
 
@@ -43,18 +44,16 @@ const shareTextToX = async (text: string, ticker?: string) => {
     } catch {}
   }
   const encoded = encodeURIComponent(shareText);
-  // BOSSA (~9662) sorunsuz açıldığından o boyuta kadar X otomatik doldurur;
-  // daha uzun metinler URL sınırını aştığından panoya kopyalanır.
-  if (encoded.length <= 9700) {
+  // X'in intent sayfası uzun metinde "This page is down" verip çöküyor (Ara 2026).
+  // Metni her durumda panoya kopyala ki X boş/hatalı açılsa da Ctrl+V ile yapıştırılabilsin.
+  let copied = false;
+  try { await navigator.clipboard.writeText(shareText); copied = true; } catch {}
+  if (encoded.length <= X_INTENT_MAX_ENCODED) {
     window.open('https://x.com/intent/post?text=' + encoded, '_blank', 'noopener,noreferrer');
     return;
   }
-  // Uzun metin URL sınırını aştığından metni panoya kopyalayıp boş composer'ı açıyoruz.
-  try {
-    await navigator.clipboard.writeText(shareText);
-    alert('Metin panoya kopyalandı. Açılan X sekmesinde Ctrl+V ile yapıştırıp görseli ekleyin.');
-  } catch {}
   window.open('https://x.com/compose/post', '_blank', 'noopener,noreferrer');
+  if (copied) alert('Metin panoya kopyalandı. Açılan X sekmesinde Ctrl+V ile yapıştırıp görseli ekleyin.');
 };
 
 const ScoreBadge: React.FC<{ score: number; size?: 'sm' | 'lg' }> = ({ score, size = 'sm' }) => (
