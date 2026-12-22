@@ -44,6 +44,7 @@ const TABS = [
   { id: 'balance-analyses', label: 'Bilançolar', icon: LineChart },
   { id: 'analytics', label: 'Performans', icon: LineChart },
   { id: 'ai-analysis', label: 'AI Analiz', icon: Sparkles, adminOnly: true },
+  { id: 'bulk-analysis', label: 'Toplu Analiz', icon: Layers, adminOnly: true },
   { id: 'settings', label: 'Ayarlar', icon: SettingsIcon },
 ];
 

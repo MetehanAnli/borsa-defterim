@@ -11,6 +11,7 @@ import { Splits } from './views/Splits';
 import { BalanceAnalyses } from './views/BalanceAnalyses';
 import { Settings } from './views/Settings';
 import { AiAnalysis } from './views/AiAnalysis';
+import { BulkAnalysis } from './views/BulkAnalysis';
 import { PrivacyPolicy, About, Contact } from './views/InfoPages';
 import { useData } from './context/DataContext';
 function AppContent() {
@@ -47,6 +48,7 @@ function AppContent() {
       {activeTab === 'balance-analyses' && <BalanceAnalyses />}
       {activeTab === 'analytics' && <Analytics />}
       {activeTab === 'ai-analysis' && <AiAnalysis />}
+      {activeTab === 'bulk-analysis' && <BulkAnalysis />}
       {activeTab === 'settings' && <Settings />}
       {activeTab === 'privacy' && <PrivacyPolicy />}
       {activeTab === 'about' && <About />}

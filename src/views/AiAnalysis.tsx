@@ -2,11 +2,11 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Card } from '../components/Card';
 import { useData } from '../context/DataContext';
 import { Sparkles, Upload, Copy, Check, RefreshCw, Trash2, KeyRound, Lock, ExternalLink, AlertCircle, Send, CheckCircle2, LineChart } from 'lucide-react';
-import { generateFinancialAnalysis, extractScore, GEMINI_MODEL } from '../utils/geminiAnalysis';
-import { db, storage } from '../utils/firebase';
+import { generateFinancialAnalysis, GEMINI_MODEL } from '../utils/geminiAnalysis';
+import { db } from '../utils/firebase';
 import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
-import { collection, addDoc, getDocs, getDoc, setDoc, query, where, deleteDoc, doc } from 'firebase/firestore';
-import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
+import { publishBilanco, extractMeta } from '../utils/bilancoPublish';
+import { getDoc, setDoc, doc } from 'firebase/firestore';
 
 const API_KEY_STORAGE = 'bd-gemini-key';
 
@@ -107,7 +107,9 @@ export const AiAnalysis: React.FC = () => {
     } catch (e: any) {
       console.error('AI analysis error', e);
       const msg = String(e?.message || e);
-      if (/API key|API_KEY|401|403|permission|invalid/i.test(msg)) {
+      if (/prepayment|credits are depleted|\b402\b/i.test(msg)) {
+        setError("Gemini hesabının ön ödemeli kredisi bitmiş. aistudio.google.com/billing'den kredi yükle ya da başka bir anahtar kaydet.");
+      } else if (/API key|API_KEY|401|403|permission|invalid/i.test(msg)) {
         setError('API anahtarı geçersiz veya yetkisiz. Anahtarını kontrol et.');
       } else if (/quota|429|rate/i.test(msg)) {
         setError('Ücretsiz kota doldu veya çok sık istek attın. Biraz bekleyip tekrar dene.');
@@ -151,12 +153,6 @@ export const AiAnalysis: React.FC = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Analiz metninin ilk satırından ("#TURSG | 2026/6 Finansal Görünüm") kod ve başlığı çıkar
-  const extractMeta = (text: string) => {
-    const first = text.split('\n').find((l) => l.trim()) || '';
-    const m = first.match(/#?\s*([A-Za-zÇĞİÖŞÜçğıöşü0-9]{2,6})\s*\|\s*(.+)/);
-    return { ticker: (m?.[1] || '').toUpperCase(), title: (m?.[2] || '').trim() };
-  };
 
   const openPublish = () => {
     const meta = extractMeta(result);
@@ -202,34 +198,12 @@ export const AiAnalysis: React.FC = () => {
     setPublishing(true);
     setPublishError(null);
     try {
-      const upperTicker = pubTicker.toUpperCase().trim();
-      let uploadedUrl: string | null = null;
-
-      // Matriks görselini Storage'a yükle (mevcut Bilançolar akışıyla aynı)
-      if (includeImage && imagePreview) {
-        const ext = (imageMime.split('/')[1] || 'png').replace('jpeg', 'jpg');
-        const storageRef = ref(storage, `bilancolar/${upperTicker}_${Date.now()}.${ext}`);
-        await uploadString(storageRef, imagePreview, 'data_url');
-        uploadedUrl = await getDownloadURL(storageRef);
-      }
-
-      // Hisse başına en fazla 2 kayıt: en yeni 1'i tut, gerisini sil
-      const snap = await getDocs(query(collection(db, 'bilanco_analizleri'), where('ticker', '==', upperTicker)));
-      const existing: any[] = [];
-      snap.forEach((d) => existing.push({ id: d.id, ...d.data() }));
-      existing.sort((a, b) => b.timestamp - a.timestamp);
-      for (const d of existing.slice(1)) {
-        if (d.imageUrl) { try { await deleteObject(ref(storage, d.imageUrl)); } catch {} }
-        await deleteDoc(doc(db, 'bilanco_analizleri', d.id));
-      }
-
-      await addDoc(collection(db, 'bilanco_analizleri'), {
-        ticker: upperTicker,
-        title: pubTitle.trim() || 'Finansal Analiz',
+      await publishBilanco({
+        ticker: pubTicker,
+        title: pubTitle,
         content: result,
-        imageUrl: uploadedUrl,
-        score: extractScore(result),
-        timestamp: Date.now(),
+        imageDataUrl: includeImage ? imagePreview : null,
+        imageMime,
       });
 
       setShowPublish(false);
