@@ -91,3 +91,9 @@ export async function markXSharedFromText(text: string, tickerHint?: string): Pr
   if (!ticker || !period) return;
   try { await markXShared(ticker, period); } catch (e) { console.error('Paylaşım kaydı yazılamadı', e); }
 }
+
+// Kendi X gönderi linkini kaydet: hissenin bir sonraki analizinde bu gönderi alıntılanır.
+export async function saveXPostLink(ticker: string, url: string): Promise<void> {
+  await setDoc(doc(db, 'x_last_posts', ticker.toUpperCase()),
+    { ticker: ticker.toUpperCase(), url, updatedAt: Date.now() }, { merge: true });
+}

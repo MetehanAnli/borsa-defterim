@@ -3,7 +3,7 @@ import { Card } from '../components/Card';
 import { useData } from '../context/DataContext';
 import { Lock, Play, Square, Trash2, RefreshCw, ChevronDown, ChevronUp, SkipForward, ExternalLink, Check, Image as ImageIcon } from 'lucide-react';
 import { generateFinancialAnalysis } from '../utils/geminiAnalysis';
-import { publishBilanco, existingBilancoEntries, extractMeta, loadXShareRecords, markXShared, wasSharedOnX, type XShareRecord } from '../utils/bilancoPublish';
+import { publishBilanco, existingBilancoEntries, extractMeta, loadXShareRecords, markXShared, wasSharedOnX, saveXPostLink, type XShareRecord } from '../utils/bilancoPublish';
 import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
 
 // Matriks Bilanço (@MatriksBilanco) gönderilerinden toplu analiz + yarı otomatik X paylaşımı.
@@ -23,6 +23,8 @@ interface QueueItem {
   status: Status;
   text?: string;
   note?: string;
+  quoted?: string; // paylaşımda alıntılanan önceki gönderi linki
+  linkSaved?: string; // bu paylaşımın kaydedilen kendi X linki
 }
 
 const STATUS_LABEL: Record<Status, string> = {
@@ -94,6 +96,8 @@ export const BulkAnalysis: React.FC = () => {
   const [open, setOpen] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [imgCopied, setImgCopied] = useState<{ id: string; ok: boolean } | null>(null);
+  const [linkInputs, setLinkInputs] = useState<Record<string, string>>({});
+  const [linkError, setLinkError] = useState<{ id: string; msg: string } | null>(null);
   const stopRef = useRef(false);
   const queueRef = useRef(queue);
   const xRecordsRef = useRef<Record<string, XShareRecord> | null>(null);
@@ -292,8 +296,12 @@ export const BulkAnalysis: React.FC = () => {
 
   const share = async (it: QueueItem) => {
     if (!it.text) return;
-    // Matriks gönderisinin linki sona eklenir: X onu alıntı olarak gösterir, görsel de böylece gönderide görünür.
-    const shareText = `${it.text}\n\n${matriksPostUrl(it.statusId)}`;
+    // Hissenin önceki dönem kendi gönderisi kayıtlıysa linki sona eklenir: X onu alıntı olarak gösterir.
+    // (Bu dönemin paylaşımından sonra kaydedilen link alıntılanmaz; o zaten bu dönemin gönderisidir.)
+    const rec = (await getXRecords())[it.ticker];
+    const prevUrl = rec?.url && !(it.linkSaved && rec.url === it.linkSaved) ? rec.url : '';
+    const shareText = prevUrl ? `${it.text}\n\n${prevUrl}` : it.text;
+    patch(it.statusId, { quoted: prevUrl || undefined });
     const encoded = encodeURIComponent(shareText);
     try { await navigator.clipboard.writeText(shareText); } catch {}
     setCopiedId(it.statusId);
@@ -303,6 +311,22 @@ export const BulkAnalysis: React.FC = () => {
       window.open('https://x.com/intent/post?text=' + encoded, '_blank', 'noopener,noreferrer');
     } else {
       window.open('https://x.com/compose/post', '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const saveLink = async (it: QueueItem) => {
+    const url = (linkInputs[it.statusId] || '').trim();
+    if (!/^https?:\/\/(x|twitter)\.com\/[^/]+\/status\/\d+/i.test(url)) {
+      setLinkError({ id: it.statusId, msg: 'Geçerli bir X gönderi linki gir (https://x.com/kullanici/status/...).' });
+      return;
+    }
+    try {
+      await saveXPostLink(it.ticker, url);
+      if (xRecordsRef.current) xRecordsRef.current[it.ticker] = { ...xRecordsRef.current[it.ticker], url, updatedAt: Date.now() };
+      patch(it.statusId, { linkSaved: url });
+      setLinkError(null);
+    } catch (e: any) {
+      setLinkError({ id: it.statusId, msg: 'Link kaydedilemedi: ' + (e?.message || e) });
     }
   };
 
@@ -323,7 +347,8 @@ export const BulkAnalysis: React.FC = () => {
         <h1 className="text-2xl font-extrabold">Toplu Bilanço Analizi</h1>
         <p className="text-sm text-[var(--text-muted)] mt-1">
           @{MATRIKS_ACCOUNT} gönderilerindeki görsellerden analiz üretir, Bilançolar'a kaydeder ve X paylaşımını hazırlar.
-          Paylaşımda Matriks gönderisi alıntılanır, görsel ayrıca eklenmez. ⚠️ Her metni paylaşmadan önce oku.
+          Paylaşımda hissenin önceki dönem gönderin alıntılanır; Matriks görselini “Görseli kopyala” ile eklersin.
+          Paylaştıktan sonra gönderinin linkini kaydet ki bir sonraki dönem o alıntılansın. ⚠️ Her metni paylaşmadan önce oku.
         </p>
       </div>
 
@@ -427,7 +452,10 @@ export const BulkAnalysis: React.FC = () => {
                 </div>
               </div>
               {copiedId === it.statusId && (
-                <p className="text-xs font-medium text-[#10b981]">Metin panoya kopyalandı. X'te Ctrl+V ile yapıştır, sonra “Görseli kopyala” ile görseli de ekle. Matriks gönderisi ayrıca alıntı olarak görünür.</p>
+                <p className="text-xs font-medium text-[#10b981]">
+                  Metin panoya kopyalandı. X'te Ctrl+V ile yapıştır, sonra “Görseli kopyala” ile görseli de ekle.{' '}
+                  {it.quoted ? 'Önceki dönem gönderin alıntı olarak eklendi.' : 'Bu hisse için kayıtlı önceki gönderi yok; alıntısız paylaşılacak.'}
+                </p>
               )}
               {imgCopied?.id === it.statusId && (
                 <p className={`text-xs font-medium ${imgCopied.ok ? 'text-[#10b981]' : 'text-red-500'}`}>
@@ -435,6 +463,22 @@ export const BulkAnalysis: React.FC = () => {
                     ? "Görsel panoya kopyalandı. X'teki gönderi kutusuna tıklayıp Ctrl+V ile yapıştır."
                     : 'Görsel kopyalanamadı. Soldaki küçük görsele tıklayıp açılan resmi sağ tık → Resmi kopyala ile al.'}
                 </p>
+              )}
+              {it.status === 'shared' && it.text && (
+                it.linkSaved ? (
+                  <p className="text-xs text-[var(--text-muted)] flex items-center gap-1"><Check size={13} className="text-[#10b981]" /> Gönderi linki kaydedildi; bir sonraki dönem alıntılanacak.</p>
+                ) : (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      value={linkInputs[it.statusId] || ''}
+                      onChange={(e) => setLinkInputs((m) => ({ ...m, [it.statusId]: e.target.value }))}
+                      placeholder="Paylaştığın gönderinin linki: https://x.com/kullanici/status/..."
+                      className="flex-1 min-w-[16rem] px-3 py-1.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-color)] text-xs"
+                    />
+                    <button onClick={() => saveLink(it)} disabled={!linkInputs[it.statusId]?.trim()} className={`${btn} bg-[#8b5cf6]/10 text-[#8b5cf6] hover:bg-[#8b5cf6]/20`}>Linki kaydet</button>
+                    {linkError?.id === it.statusId && <span className="text-xs text-red-500">{linkError.msg}</span>}
+                  </div>
+                )
               )}
               {open === it.statusId && it.text !== undefined && (
                 <textarea
