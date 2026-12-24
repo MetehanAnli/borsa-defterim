@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Card } from '../components/Card';
 import { useData } from '../context/DataContext';
-import { Lock, Play, Square, Trash2, RefreshCw, ChevronDown, ChevronUp, SkipForward, ExternalLink, Check } from 'lucide-react';
+import { Lock, Play, Square, Trash2, RefreshCw, ChevronDown, ChevronUp, SkipForward, ExternalLink, Check, Image as ImageIcon } from 'lucide-react';
 import { generateFinancialAnalysis } from '../utils/geminiAnalysis';
 import { publishBilanco, existingBilancoEntries, extractMeta } from '../utils/bilancoPublish';
 import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
@@ -93,6 +93,7 @@ export const BulkAnalysis: React.FC = () => {
   const [filter, setFilter] = useState<'all' | 'todo' | 'share' | 'shared' | 'skipped'>('all');
   const [open, setOpen] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [imgCopied, setImgCopied] = useState<{ id: string; ok: boolean } | null>(null);
   const stopRef = useRef(false);
   const queueRef = useRef(queue);
 
@@ -220,6 +221,28 @@ export const BulkAnalysis: React.FC = () => {
     }
   };
 
+  // Matriks görselini PNG olarak panoya kopyalar (tarayıcı panosu JPEG kabul etmediği için canvas ile çevrilir).
+  const copyImage = async (it: QueueItem) => {
+    let ok = false;
+    try {
+      const pngPromise = (async () => {
+        const res = await fetch(imageUrl(it.imageId));
+        const bmp = await createImageBitmap(await res.blob());
+        const canvas = document.createElement('canvas');
+        canvas.width = bmp.width; canvas.height = bmp.height;
+        canvas.getContext('2d')!.drawImage(bmp, 0, 0);
+        return await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG oluşturulamadı'))), 'image/png'));
+      })();
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
+      ok = true;
+    } catch (e) {
+      console.error('Görsel kopyalanamadı', e);
+    }
+    setImgCopied({ id: it.statusId, ok });
+    setTimeout(() => setImgCopied((c) => (c?.id === it.statusId ? null : c)), 10000);
+  };
+
   const share = async (it: QueueItem) => {
     if (!it.text) return;
     // Matriks gönderisinin linki sona eklenir: X onu alıntı olarak gösterir, görsel de böylece gönderide görünür.
@@ -339,6 +362,11 @@ export const BulkAnalysis: React.FC = () => {
                       {copiedId === it.statusId ? <Check size={14} /> : null} X'te Paylaş
                     </button>
                   )}
+                  {it.text && (
+                    <button onClick={() => copyImage(it)} className={`${btn} bg-[#10b981]/10 text-[#10b981] hover:bg-[#10b981]/20`} title="Matriks görselini panoya kopyala">
+                      {imgCopied?.id === it.statusId && imgCopied.ok ? <Check size={14} /> : <ImageIcon size={14} />} Görseli kopyala
+                    </button>
+                  )}
                   {(it.status === 'published' || it.status === 'ready') && (
                     <button onClick={() => patch(it.statusId, { status: 'shared' })} className={`${btn} text-blue-500 hover:bg-blue-500/10`}><Check size={14} /> Paylaşıldı</button>
                   )}
@@ -351,7 +379,14 @@ export const BulkAnalysis: React.FC = () => {
                 </div>
               </div>
               {copiedId === it.statusId && (
-                <p className="text-xs font-medium text-[#10b981]">Metin panoya kopyalandı. X boş açılırsa Ctrl+V ile yapıştır; Matriks gönderisi alıntı olarak görünecek.</p>
+                <p className="text-xs font-medium text-[#10b981]">Metin panoya kopyalandı. X'te Ctrl+V ile yapıştır, sonra “Görseli kopyala” ile görseli de ekle. Matriks gönderisi ayrıca alıntı olarak görünür.</p>
+              )}
+              {imgCopied?.id === it.statusId && (
+                <p className={`text-xs font-medium ${imgCopied.ok ? 'text-[#10b981]' : 'text-red-500'}`}>
+                  {imgCopied.ok
+                    ? "Görsel panoya kopyalandı. X'teki gönderi kutusuna tıklayıp Ctrl+V ile yapıştır."
+                    : 'Görsel kopyalanamadı. Soldaki küçük görsele tıklayıp açılan resmi sağ tık → Resmi kopyala ile al.'}
+                </p>
               )}
               {open === it.statusId && it.text !== undefined && (
                 <textarea
