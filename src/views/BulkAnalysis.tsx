@@ -415,7 +415,7 @@ export const BulkAnalysis: React.FC = () => {
                       {imgCopied?.id === it.statusId && imgCopied.ok ? <Check size={14} /> : <ImageIcon size={14} />} Görseli kopyala
                     </button>
                   )}
-                  {(it.status === 'published' || it.status === 'ready') && (
+                  {(it.status === 'published' || it.status === 'ready' || it.status === 'pending' || it.status === 'error') && (
                     <button onClick={() => markShared(it)} className={`${btn} text-blue-500 hover:bg-blue-500/10`}><Check size={14} /> Paylaşıldı</button>
                   )}
                   {!running && it.status !== 'analyzing' && it.status !== 'pending' && (
