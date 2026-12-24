@@ -97,3 +97,8 @@ export async function saveXPostLink(ticker: string, url: string): Promise<void> 
   await setDoc(doc(db, 'x_last_posts', ticker.toUpperCase()),
     { ticker: ticker.toUpperCase(), url, updatedAt: Date.now() }, { merge: true });
 }
+
+// "Paylaşıldı" işaretini geri al (paylaşım aslında yapılmadıysa). Kayıtlı kendi gönderi linkine dokunmaz.
+export async function unmarkXShared(ticker: string): Promise<void> {
+  await setDoc(doc(db, 'x_last_posts', ticker.toUpperCase()), { sharedPeriod: '', sharedAt: 0 }, { merge: true });
+}

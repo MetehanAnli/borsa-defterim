@@ -3,7 +3,7 @@ import { Card } from '../components/Card';
 import { useData } from '../context/DataContext';
 import { Lock, Play, Square, Trash2, RefreshCw, ChevronDown, ChevronUp, SkipForward, ExternalLink, Check, Image as ImageIcon } from 'lucide-react';
 import { generateFinancialAnalysis } from '../utils/geminiAnalysis';
-import { publishBilanco, existingBilancoEntries, extractMeta, loadXShareRecords, markXShared, wasSharedOnX, saveXPostLink, type XShareRecord } from '../utils/bilancoPublish';
+import { publishBilanco, existingBilancoEntries, extractMeta, loadXShareRecords, markXShared, wasSharedOnX, saveXPostLink, unmarkXShared, type XShareRecord } from '../utils/bilancoPublish';
 import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
 
 // Matriks Bilanço (@MatriksBilanco) gönderilerinden toplu analiz + yarı otomatik X paylaşımı.
@@ -320,6 +320,17 @@ export const BulkAnalysis: React.FC = () => {
     void markShared(it);
   };
 
+  // Yanlışlıkla "Paylaşıldı" olanı geri al: metni varsa paylaşıma hazır, yoksa kuyruğa döner
+  const unmarkShared = async (it: QueueItem) => {
+    try {
+      await unmarkXShared(it.ticker);
+      if (xRecordsRef.current?.[it.ticker]) xRecordsRef.current[it.ticker] = { ...xRecordsRef.current[it.ticker], sharedPeriod: '', sharedAt: 0 };
+      patch(it.statusId, { status: it.text ? 'published' : 'pending', note: 'Paylaşıldı işareti geri alındı' });
+    } catch (e: any) {
+      patch(it.statusId, { note: 'Geri alınamadı: ' + (e?.message || e) });
+    }
+  };
+
   const saveLink = async (it: QueueItem) => {
     const url = (linkInputs[it.statusId] || '').trim();
     if (!/^https?:\/\/(x|twitter)\.com\/[^/]+\/status\/\d+/i.test(url)) {
@@ -448,6 +459,9 @@ export const BulkAnalysis: React.FC = () => {
                   )}
                   {(it.status === 'published' || it.status === 'ready' || it.status === 'pending' || it.status === 'error') && (
                     <button onClick={() => markShared(it)} className={`${btn} text-blue-500 hover:bg-blue-500/10`}><Check size={14} /> Paylaşıldı</button>
+                  )}
+                  {it.status === 'shared' && !it.linkSaved && (
+                    <button onClick={() => unmarkShared(it)} className={`${btn} text-amber-500 hover:bg-amber-500/10`} title="Paylaşmadıysan işareti kaldır">Geri al</button>
                   )}
                   {!running && it.status !== 'analyzing' && it.status !== 'pending' && (
                     <button onClick={() => patch(it.statusId, { status: 'pending', note: undefined })} className={`${btn} text-[#8b5cf6] hover:bg-[#8b5cf6]/10`} title="Kuyruğa geri al ve yeniden üret"><RefreshCw size={14} /></button>
