@@ -5,7 +5,7 @@ import { Sparkles, Upload, Copy, Check, RefreshCw, Trash2, KeyRound, Lock, Exter
 import { generateFinancialAnalysis, GEMINI_MODEL } from '../utils/geminiAnalysis';
 import { db } from '../utils/firebase';
 import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
-import { publishBilanco, extractMeta } from '../utils/bilancoPublish';
+import { publishBilanco, extractMeta, markXSharedFromText } from '../utils/bilancoPublish';
 import { getDoc, setDoc, doc } from 'firebase/firestore';
 
 const API_KEY_STORAGE = 'bd-gemini-key';
@@ -132,6 +132,7 @@ export const AiAnalysis: React.FC = () => {
   };
 
   const shareToX = async () => {
+    void markXSharedFromText(result);
     // Önceki gönderi linki varsa metnin sonuna ekle -> X onu alıntı olarak gösterir.
     const shareText = xPrevUrl ? `${result}\n\n${xPrevUrl}` : result;
     const encoded = encodeURIComponent(shareText);

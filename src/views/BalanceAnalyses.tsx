@@ -5,6 +5,7 @@ import { Search, Plus, Trash2, Image as ImageIcon, X, Loader2, Share2, Check, Ar
 import { useData } from '../context/DataContext';
 import { db, storage } from '../utils/firebase';
 import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
+import { markXSharedFromText } from '../utils/bilancoPublish';
 import { collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, getDoc, getDocs, where } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
 
@@ -34,6 +35,7 @@ const XLogo: React.FC<{ size?: number }> = ({ size = 14 }) => (
 );
 
 const shareTextToX = async (text: string, ticker?: string) => {
+  void markXSharedFromText(text, ticker);
   // Bu hisse için kayıtlı önceki X gönderisi varsa alıntı için metne ekle.
   let shareText = text;
   if (ticker) {

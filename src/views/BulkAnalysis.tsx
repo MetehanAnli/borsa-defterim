@@ -3,7 +3,7 @@ import { Card } from '../components/Card';
 import { useData } from '../context/DataContext';
 import { Lock, Play, Square, Trash2, RefreshCw, ChevronDown, ChevronUp, SkipForward, ExternalLink, Check, Image as ImageIcon } from 'lucide-react';
 import { generateFinancialAnalysis } from '../utils/geminiAnalysis';
-import { publishBilanco, existingBilancoEntries, extractMeta } from '../utils/bilancoPublish';
+import { publishBilanco, existingBilancoEntries, extractMeta, loadXShareRecords, markXShared, wasSharedOnX, type XShareRecord } from '../utils/bilancoPublish';
 import { X_INTENT_MAX_ENCODED } from '../utils/xShare';
 
 // Matriks Bilanço (@MatriksBilanco) gönderilerinden toplu analiz + yarı otomatik X paylaşımı.
@@ -96,6 +96,31 @@ export const BulkAnalysis: React.FC = () => {
   const [imgCopied, setImgCopied] = useState<{ id: string; ok: boolean } | null>(null);
   const stopRef = useRef(false);
   const queueRef = useRef(queue);
+  const xRecordsRef = useRef<Record<string, XShareRecord> | null>(null);
+
+  const getXRecords = async () => {
+    if (!xRecordsRef.current) {
+      try { xRecordsRef.current = await loadXShareRecords(); }
+      catch (e) { console.error('X paylaşım kayıtları okunamadı', e); return {}; }
+    }
+    return xRecordsRef.current;
+  };
+
+  // Açılışta: X'te bu dönemi zaten paylaşılmış hisseleri "Paylaşıldı" olarak işaretle (başka cihazdan paylaşılanlar dahil)
+  useEffect(() => {
+    if (!user) return;
+    (async () => {
+      try {
+        const recs = await getXRecords();
+        setQueue((q) => q.map((it) =>
+          (it.status === 'published' || it.status === 'ready' || it.status === 'pending') &&
+          wasSharedOnX(recs[it.ticker], settings.period, postTime(it.statusId))
+            ? { ...it, status: 'shared', note: "Bu dönem X'te zaten paylaşılmış" }
+            : it));
+      } catch (e) { console.error('X paylaşım kayıtları okunamadı', e); }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -146,10 +171,21 @@ export const BulkAnalysis: React.FC = () => {
   const processOne = async (it: QueueItem): Promise<'ok' | { stop: string }> => {
     patch(it.statusId, { status: 'analyzing', note: undefined });
     try {
-      // Bu bilanço Bilançolar'da zaten yayınlandıysa (gönderiden sonra kaydedilmiş, aynı dönem) atla
+      // Bu dönem X'te zaten paylaşıldıysa tekrar üretme/paylaşma
+      const recs = await getXRecords();
+      if (wasSharedOnX(recs[it.ticker], settings.period, postTime(it.statusId))) {
+        patch(it.statusId, { status: 'shared', note: "Bu dönem X'te zaten paylaşılmış" });
+        return 'ok';
+      }
+      // Bilançolar'da bu dönemin analizi zaten varsa yeniden üretme: onu paylaşıma hazırla
       const existing = await existingBilancoEntries(it.ticker);
-      const already = existing.find((e) => e.title.includes(settings.period) && e.timestamp >= postTime(it.statusId));
-      if (already) { patch(it.statusId, { status: 'skipped', note: `Bilançolar'da zaten var: ${already.title}` }); return 'ok'; }
+      const already = existing
+        .filter((e) => settings.period && e.title.includes(settings.period))
+        .sort((a, b) => b.timestamp - a.timestamp)[0];
+      if (already) {
+        patch(it.statusId, { status: 'published', text: already.content, note: `Bilançolar'daki mevcut analiz kullanıldı (${already.title})` });
+        return 'ok';
+      }
 
       const dataUrl = await fetchImageAsDataUrl(it.imageId);
       const comma = dataUrl.indexOf(',');
@@ -243,6 +279,17 @@ export const BulkAnalysis: React.FC = () => {
     setTimeout(() => setImgCopied((c) => (c?.id === it.statusId ? null : c)), 10000);
   };
 
+  // "Paylaşıldı": yerelde işaretle ve Firestore'a yaz ki bu dönem bir daha önerilmesin
+  const markShared = async (it: QueueItem) => {
+    patch(it.statusId, { status: 'shared', note: undefined });
+    try {
+      await markXShared(it.ticker, settings.period);
+      if (xRecordsRef.current) xRecordsRef.current[it.ticker] = { ...xRecordsRef.current[it.ticker], sharedPeriod: settings.period, sharedAt: Date.now() };
+    } catch (e: any) {
+      patch(it.statusId, { note: 'Paylaşım kaydı sunucuya yazılamadı: ' + (e?.message || e) });
+    }
+  };
+
   const share = async (it: QueueItem) => {
     if (!it.text) return;
     // Matriks gönderisinin linki sona eklenir: X onu alıntı olarak gösterir, görsel de böylece gönderide görünür.
@@ -251,6 +298,7 @@ export const BulkAnalysis: React.FC = () => {
     try { await navigator.clipboard.writeText(shareText); } catch {}
     setCopiedId(it.statusId);
     setTimeout(() => setCopiedId((c) => (c === it.statusId ? null : c)), 15000);
+    void markShared(it);
     if (encoded.length <= X_INTENT_MAX_ENCODED) {
       window.open('https://x.com/intent/post?text=' + encoded, '_blank', 'noopener,noreferrer');
     } else {
@@ -368,7 +416,7 @@ export const BulkAnalysis: React.FC = () => {
                     </button>
                   )}
                   {(it.status === 'published' || it.status === 'ready') && (
-                    <button onClick={() => patch(it.statusId, { status: 'shared' })} className={`${btn} text-blue-500 hover:bg-blue-500/10`}><Check size={14} /> Paylaşıldı</button>
+                    <button onClick={() => markShared(it)} className={`${btn} text-blue-500 hover:bg-blue-500/10`}><Check size={14} /> Paylaşıldı</button>
                   )}
                   {!running && it.status !== 'analyzing' && it.status !== 'pending' && (
                     <button onClick={() => patch(it.statusId, { status: 'pending', note: undefined })} className={`${btn} text-[#8b5cf6] hover:bg-[#8b5cf6]/10`} title="Kuyruğa geri al ve yeniden üret"><RefreshCw size={14} /></button>

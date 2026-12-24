@@ -1,5 +1,5 @@
 import { db, storage } from './firebase';
-import { collection, addDoc, getDocs, query, where, deleteDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, getDocs, query, where, deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
 import { extractScore } from './geminiAnalysis';
 
@@ -49,9 +49,45 @@ export async function publishBilanco(opts: {
 }
 
 // Bilançolar'da bu hisse için kayıtlı analizlerin başlıkları ve zamanları
-export async function existingBilancoEntries(ticker: string): Promise<{ title: string; timestamp: number }[]> {
+export async function existingBilancoEntries(ticker: string): Promise<{ title: string; timestamp: number; content: string }[]> {
   const snap = await getDocs(query(collection(db, 'bilanco_analizleri'), where('ticker', '==', ticker.toUpperCase())));
-  const out: { title: string; timestamp: number }[] = [];
-  snap.forEach((d) => { const x = d.data() as any; out.push({ title: x.title || '', timestamp: x.timestamp || 0 }); });
+  const out: { title: string; timestamp: number; content: string }[] = [];
+  snap.forEach((d) => { const x = d.data() as any; out.push({ title: x.title || '', timestamp: x.timestamp || 0, content: x.content || '' }); });
   return out;
+}
+
+// X paylaşım kayıtları (Firestore: x_last_posts/{ticker}).
+// url/updatedAt: AI Analiz'de kaydedilen kendi gönderi linki; sharedPeriod/sharedAt: Toplu Analiz'de "Paylaşıldı" işareti.
+export interface XShareRecord { url?: string; updatedAt?: number; sharedPeriod?: string; sharedAt?: number }
+
+export async function loadXShareRecords(): Promise<Record<string, XShareRecord>> {
+  const snap = await getDocs(collection(db, 'x_last_posts'));
+  const out: Record<string, XShareRecord> = {};
+  snap.forEach((d) => { out[d.id.toUpperCase()] = d.data() as XShareRecord; });
+  return out;
+}
+
+export async function markXShared(ticker: string, period: string): Promise<void> {
+  await setDoc(doc(db, 'x_last_posts', ticker.toUpperCase()),
+    { ticker: ticker.toUpperCase(), sharedPeriod: period, sharedAt: Date.now() }, { merge: true });
+}
+
+// Bu hissenin bu dönemi X'te paylaşıldı mı? Dönem işareti ya da Matriks gönderisinden sonra kaydedilmiş kendi linki.
+export function wasSharedOnX(rec: XShareRecord | undefined, period: string, bilancoPostTime: number): boolean {
+  if (!rec) return false;
+  if (rec.sharedPeriod && period && rec.sharedPeriod === period) return true;
+  const t = Math.max(rec.updatedAt || 0, rec.sharedAt || 0);
+  return t >= bilancoPostTime;
+}
+
+// "2026/9 Finansal Görünüm" gibi bir başlıktan dönemi ("2026/9") çıkarır
+export const periodFromTitle = (title: string) => (title.match(/\d{4}\/\d{1,2}/)?.[0] || '');
+
+// Paylaş düğmesine basıldığında: dönemi okunabiliyorsa paylaşıldı olarak kaydet (hata sessizce yutulur)
+export async function markXSharedFromText(text: string, tickerHint?: string): Promise<void> {
+  const meta = extractMeta(text);
+  const ticker = (tickerHint || meta.ticker || '').toUpperCase();
+  const period = periodFromTitle(meta.title);
+  if (!ticker || !period) return;
+  try { await markXShared(ticker, period); } catch (e) { console.error('Paylaşım kaydı yazılamadı', e); }
 }
