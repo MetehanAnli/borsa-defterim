@@ -294,24 +294,30 @@ export const BulkAnalysis: React.FC = () => {
     }
   };
 
-  const share = async (it: QueueItem) => {
+  // Önemli: panoya kopyalama ve X'i açma, tıklamanın hemen ardından (araya await girmeden) yapılmalı;
+  // aksi halde tarayıcı bunu kullanıcı işlemi saymaz, kopyalamayı ve yeni sekmeyi engeller.
+  // Önceki gönderi linkleri bu yüzden açılışta önceden yüklenir (xRecordsRef).
+  const share = (it: QueueItem) => {
     if (!it.text) return;
     // Hissenin önceki dönem kendi gönderisi kayıtlıysa linki sona eklenir: X onu alıntı olarak gösterir.
     // (Bu dönemin paylaşımından sonra kaydedilen link alıntılanmaz; o zaten bu dönemin gönderisidir.)
-    const rec = (await getXRecords())[it.ticker];
+    const rec = xRecordsRef.current?.[it.ticker];
     const prevUrl = rec?.url && !(it.linkSaved && rec.url === it.linkSaved) ? rec.url : '';
     const shareText = prevUrl ? `${it.text}\n\n${prevUrl}` : it.text;
-    patch(it.statusId, { quoted: prevUrl || undefined });
     const encoded = encodeURIComponent(shareText);
-    try { await navigator.clipboard.writeText(shareText); } catch {}
-    setCopiedId(it.statusId);
-    setTimeout(() => setCopiedId((c) => (c === it.statusId ? null : c)), 15000);
-    void markShared(it);
+
+    const copy = navigator.clipboard?.writeText(shareText);
     if (encoded.length <= X_INTENT_MAX_ENCODED) {
       window.open('https://x.com/intent/post?text=' + encoded, '_blank', 'noopener,noreferrer');
     } else {
       window.open('https://x.com/compose/post', '_blank', 'noopener,noreferrer');
     }
+
+    patch(it.statusId, { quoted: prevUrl || undefined });
+    setCopiedId(it.statusId);
+    setTimeout(() => setCopiedId((c) => (c === it.statusId ? null : c)), 15000);
+    if (copy) copy.catch(() => setOpen(it.statusId)); // kopyalanamazsa metni açıp elle seçilebilir hale getir
+    void markShared(it);
   };
 
   const saveLink = async (it: QueueItem) => {
